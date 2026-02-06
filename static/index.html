@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OCR Receipt Scanner</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f5f5f5;
+            color: #333;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem 1rem;
+        }
+        h1 { margin-bottom: 1.5rem; font-size: 1.5rem; }
+
+        .upload-zone {
+            width: 100%;
+            max-width: 500px;
+            border: 2px dashed #aaa;
+            border-radius: 12px;
+            padding: 3rem 1.5rem;
+            text-align: center;
+            background: #fff;
+            cursor: pointer;
+            transition: border-color .2s, background .2s;
+        }
+        .upload-zone.drag-over {
+            border-color: #4a90d9;
+            background: #eef4fc;
+        }
+        .upload-zone p { color: #777; margin-bottom: .5rem; }
+        .upload-zone .hint { font-size: .85rem; color: #aaa; }
+
+        input[type="file"] { display: none; }
+
+        .spinner {
+            display: none;
+            margin: 2rem auto;
+            width: 40px; height: 40px;
+            border: 4px solid #ddd;
+            border-top-color: #4a90d9;
+            border-radius: 50%;
+            animation: spin .8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .result {
+            display: none;
+            width: 100%;
+            max-width: 600px;
+            margin-top: 2rem;
+            background: #fff;
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,.08);
+        }
+        .result h2 { font-size: 1.1rem; margin-bottom: 1rem; }
+        .result table { width: 100%; border-collapse: collapse; }
+        .result td { padding: .5rem .75rem; border-bottom: 1px solid #eee; }
+        .result td:first-child { font-weight: 600; white-space: nowrap; width: 35%; }
+        .status-ok { color: #27ae60; font-weight: 700; }
+        .status-review { color: #e67e22; font-weight: 700; }
+
+        .btn {
+            display: inline-block;
+            margin-top: 1.5rem;
+            padding: .6rem 1.5rem;
+            background: #4a90d9;
+            color: #fff;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: .95rem;
+        }
+        .btn:hover { background: #3a7bc8; }
+
+        .error {
+            display: none;
+            margin-top: 1.5rem;
+            padding: 1rem;
+            background: #fdecea;
+            color: #c0392b;
+            border-radius: 8px;
+            max-width: 500px;
+            width: 100%;
+        }
+    </style>
+</head>
+<body>
+    <h1>OCR Receipt Scanner</h1>
+
+    <div class="upload-zone" id="dropZone">
+        <p>Presunte obrázok sem alebo kliknite</p>
+        <p class="hint">JPG, PNG, HEIC</p>
+        <input type="file" id="fileInput" accept=".jpg,.jpeg,.png,.heic">
+    </div>
+
+    <div class="spinner" id="spinner"></div>
+    <div class="error" id="error"></div>
+
+    <div class="result" id="result">
+        <h2>Extrahované dáta</h2>
+        <table><tbody id="resultBody"></tbody></table>
+        <button class="btn" id="resetBtn">Nahrať ďalšiu</button>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById("dropZone");
+        const fileInput = document.getElementById("fileInput");
+        const spinner = document.getElementById("spinner");
+        const resultDiv = document.getElementById("result");
+        const resultBody = document.getElementById("resultBody");
+        const errorDiv = document.getElementById("error");
+        const resetBtn = document.getElementById("resetBtn");
+
+        dropZone.addEventListener("click", () => fileInput.click());
+
+        dropZone.addEventListener("dragover", e => {
+            e.preventDefault();
+            dropZone.classList.add("drag-over");
+        });
+        dropZone.addEventListener("dragleave", () => {
+            dropZone.classList.remove("drag-over");
+        });
+        dropZone.addEventListener("drop", e => {
+            e.preventDefault();
+            dropZone.classList.remove("drag-over");
+            if (e.dataTransfer.files.length) uploadFile(e.dataTransfer.files[0]);
+        });
+
+        fileInput.addEventListener("change", () => {
+            if (fileInput.files.length) uploadFile(fileInput.files[0]);
+        });
+
+        resetBtn.addEventListener("click", () => {
+            resultDiv.style.display = "none";
+            errorDiv.style.display = "none";
+            dropZone.style.display = "block";
+            fileInput.value = "";
+        });
+
+        async function uploadFile(file) {
+            dropZone.style.display = "none";
+            resultDiv.style.display = "none";
+            errorDiv.style.display = "none";
+            spinner.style.display = "block";
+
+            const form = new FormData();
+            form.append("file", file);
+
+            try {
+                const res = await fetch("/upload", { method: "POST", body: form });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({ detail: res.statusText }));
+                    throw new Error(err.detail || "Upload zlyhal");
+                }
+                const data = await res.json();
+                showResult(data);
+            } catch (e) {
+                errorDiv.textContent = e.message;
+                errorDiv.style.display = "block";
+                dropZone.style.display = "block";
+            } finally {
+                spinner.style.display = "none";
+            }
+        }
+
+        function showResult(data) {
+            const fields = [
+                ["Dátum", data.datum],
+                ["Dodávateľ", data.dodavatel],
+                ["IČO", data.ico],
+                ["Suma", data.suma],
+                ["Mena", data.mena],
+                ["Typ", data.typ],
+                ["Status", data.status],
+            ];
+            if (data.drive_link) {
+                fields.push(["Drive", '<a href="' + data.drive_link + '" target="_blank">Otvoriť</a>']);
+            }
+
+            resultBody.innerHTML = fields.map(([label, val]) => {
+                let cls = "";
+                if (label === "Status") cls = val === "OK" ? "status-ok" : "status-review";
+                return `<tr><td>${label}</td><td class="${cls}">${val}</td></tr>`;
+            }).join("");
+
+            resultDiv.style.display = "block";
+        }
+    </script>
+</body>
+</html>
